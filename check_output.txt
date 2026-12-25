@@ -1,0 +1,25 @@
+PC-975 VERIFICATION PASSED
+manifest: files=32 orig_solve_sha256=098afe8ab631060429218c6ac3f72334049adcb5c4e5c5eba13a129b857e1698
+original_512: total=512 failed=0 reached=512 groups=16 under_u=16/16 under_b=16/16
+original_512_bounds: max_div=1.193e-15 max_budg_n72=1.2095e-02 max_budg_n96=9.2101e-03 max_real_lo=0.7029 max_real_hi=0.3355
+original_512_bin_bias: u=[-2.73%,-0.96%] b=[-0.84%,-0.25%]
+original_512_n96_fits: seed003(dHm/dt~eta^0.635, Eb1~eta^0.425) seed070(dHm/dt~eta^0.827, Eb1~eta^0.749)
+original_512_ohmic_shift_n72_to_n96_c3=+24.20% c7=+23.54%
+original_512_seed_collapse: c0(t=35.00) Eb1=0.02141 HmLo=-0.05333 vs c4(t=23.75) Eb1=0.02173 HmLo=-0.05467
+selftest: pass=1 herm=0.0 hm_nl=1.08e-16 fz_div=5.29e-22 rel_hk=(0.999772,-0.073936) ratios=(idE=7.938,idHm=7.977,rkE=8.186,rkHm=8.227,feE=2.034,feHm=2.132)
+diff_n24: steps=18 max_dEk_fe=4.00e-10 max_dBudg_fe=4.00e-13 orig_over_rk3=18866.1x
+dth_n48_eps0: steps=94->160 exp_dt3=4.931x E(fe/rk3=207.8x,dt/dt2=4.602x) Hm(fe/rk3=5.4x,dt/dt2=4.350x)
+dth_n48_forced: steps=119->160 exp_dt3=2.431x E(fe/rk3=31.0x,dt/dt2=2.167x) Hm(fe/rk3=4.2x,dt/dt2=2.463x)
+waves: runs=16 max_herm=5.59e-17 max_div=(2.78e-16,1.18e-16) max_parseval=(5.46e-14,4.69e-14) max_hm_nl=4.19e-15 max_fdiv=2.30e-19 max_rk3_budg=(1.42e-04,2.29e-05)
+long_fe_vs_rk3: E_budg=(5.111e-02->6.877e-05,743.2x) Hm_budg=(4.006e-05->1.211e-05,3.3x)
+nonhelical_ctrl: final_Eb=1.712e-09 final_Eb1=6.625e-11 helical/nonhelical=1.061e+09x
+e020_plateau: n=15 Eb1=0.07417 Ek=0.04989 Eb1/Ek=1.487 JB_hi=0.1353 JB_tot=+0.0056 final_Hm1/2Eb1=-1.000
+eta_sweep_e020: eta=0.020 T/tau=4.00 min_kmax/(ku,kb)=(1.27,2.04) Eb1=0.05283 A_fit=0.0579 0.5*JB_hi=0.0625 rmse=0.00153 Hm1/2Eb1=-0.998
+eta_sweep_e015: eta=0.015 T/tau=3.60 min_kmax/(ku,kb)=(1.32,1.64) Eb1=0.07026 A_fit=0.0752 0.5*JB_hi=0.0752 rmse=0.00275 Hm1/2Eb1=-0.996
+eta_sweep_e012: eta=0.012 T/tau=3.36 min_kmax/(ku,kb)=(1.33,1.40) Eb1=0.08382 A_fit=0.0899 0.5*JB_hi=0.0887 rmse=0.00295 Hm1/2Eb1=-0.998
+eta_sweep_e010: eta=0.010 T/tau=3.00 min_kmax/(ku,kb)=(1.34,1.21) Eb1=0.08878 A_fit=0.0975 0.5*JB_hi=0.0948 rmse=0.00187 Hm1/2Eb1=-0.998
+grid_conv_e010: t120=+0.28% t150=+2.89% n64_min(kb,kt)=(1.74,1.36)
+small_seed_e015: s02(t130)=0.07196 vs s15(t120)=0.07026 s02(t150)_JB_hi=0.1561 JB_k1=-0.1572
+n64_e0075: min(ku,kb,kt)=(1.94,1.41,1.08) final_Eb1=0.09388 final_Ek=0.04988 final_JB_hi=0.2132 final_JB_k1=-0.1875
+tamper_tests: 8/8 caught (manifest_sha256,orig_Eu_k_sum,orig_Hm_realizability,orig_Pi_sign,selftest_pass_flag,hm_nl_conservation,periodic_flux_div,summary_crosstab)
+VERIFY_OK=1

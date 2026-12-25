@@ -1,0 +1,15 @@
+herm_max=0
+div_u_max=3.127317221e-17 div_b_max=3.300144718e-18
+parseval_u_err=5.634531551e-15 parseval_b_err=5.311870956e-15
+hm_nl_tot_err=1.076635867e-16 hm_nl_tot_err_nh=6.545096123e-17
+fz_plane_rms=4.133477489e-05 fz_div_err=5.29395592e-22
+fz_plane_rms_nh=5.264282046e-05 fz_div_err_nh=1.694065895e-21
+rel_hk_helical=0.9997716601 rel_hk_nonhelical=-0.07393610444
+ideal_E_dt1=8.016033812e-07 ideal_E_dt2=1.009818048e-07 ratio=7.938097196
+ideal_Hm_dt1=2.379937177e-07 ideal_Hm_dt2=2.983421204e-08 ratio=7.977208092
+rk3_E_dt1=7.550072559e-07 rk3_E_dt2=9.223459232e-08 ratio=8.185727685
+rk3_Hm_dt1=2.106507243e-07 rk3_Hm_dt2=2.560401852e-08 ratio=8.227252456
+fe_E_dt1=0.0001764202423 fe_E_dt2=8.671964138e-05 ratio=2.034374676
+fe_Hm_dt1=9.032331543e-06 fe_Hm_dt2=4.236017034e-06 ratio=2.132269883
+state_diff=0
+SELFTEST_PASS=1
