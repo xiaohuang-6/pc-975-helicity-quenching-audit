@@ -359,11 +359,17 @@ def verify_diff_and_dth(orig_q, diff_fe, diff_rk3, dth_map):
     return diff_res, dth_res
 
 
-def fit_brandenburg_sat(ts, ys, eta):
+def fit_brandenburg_sat(ts, ys, eta, t0_lo=300, t0_hi=580):
+    """Finite-window constrained exponential fit Eb1(t)=A*(1-exp(-2*eta*(t-t0))).
+
+    NOTE: This is a finite-window transient diagnostic, NOT a steady-state
+    saturation estimator when the small-scale current helicity JB_{k>1}(t) is
+    still growing over the fitted interval.
+    """
     pts = [(t, y) for t, y in zip(ts, ys) if y >= 0.010]
     g_res = 2.0 * eta
     best_c = (1e99, 0.0, 0.0)
-    for it0 in range(300, 580):
+    for it0 in range(t0_lo, t0_hi):
         t0 = it0 * 0.1
         if t0 >= pts[0][0]:
             continue
@@ -421,23 +427,68 @@ def verify_waves(wave_map):
 
         ss = r["samples"]
         sf = ss[-1]
+        T_run = d["T"]
+        sq = [s for s in ss if s["t"] >= 0.75 * T_run - 1e-9]
+        eb1_q0 = sq[0]["Eb_k1"]
+        eb1_lq_pct = (100.0 * (sf["Eb_k1"] / eb1_q0 - 1.0)) if eb1_q0 > 0 else 0.0
+        if fn == "w2_e020_long_r0.json.gz":
+            status = "plateaued_helical_rk3"
+        elif not r["helical"]:
+            status = "decaying_nonhelical_control"
+        elif r["euler_budg"]:
+            status = "forward_euler_repeat"
+        else:
+            status = "growing_helical_rk3"
         per_run[fn] = {
             "n": n, "eta": r["eta"], "nu": r["nu"], "helical": r["helical"],
-            "euler_budg": r["euler_budg"], "seedB": r["seedB"], "T": d["T"],
+            "euler_budg": r["euler_budg"], "seedB": r["seedB"], "T": T_run,
+            "T_over_tau_eta": T_run * 2.0 * r["eta"],
             "steps": r["steps"],
+            "status": status,
+            "last_quarter_t0": sq[0]["t"],
+            "last_quarter_Eb1_t0": eb1_q0,
+            "last_quarter_Eb1_pct": eb1_lq_pct,
             "min_kmax_over_k_eta": min(kmax / s["k_eta"] for s in ss),
             "min_kmax_over_k_eta_b": min(kmax / s["k_eta_b"] for s in ss),
             "min_kmax_over_k_eta_t": min(kmax / s["k_eta_t"] for s in ss),
             "final_Ek": sf["Ek"], "final_Eb": sf["Eb"], "final_Eb_k1": sf["Eb_k1"],
             "final_Hm_k1": sf["Hm_k1"], "final_Hm_low": sf["Hm_low"], "final_Hm_high": sf["Hm_high"],
-            "final_JB_high": sf["JB_high"], "final_JB_k1": sf["JB_k1"],
+            "final_JB_low": sf["JB_low"], "final_JB_high": sf["JB_high"],
+            "final_JB_k1": sf["JB_k1"], "final_JB_tot": sf["JB_tot"],
+            "final_0p5_JB_gt1": 0.5 * (sf["JB_tot"] - sf["JB_k1"]),
             "max_abs_budg": max(abs(s["budget_error"]) for s in ss),
             "max_abs_hmb": max(abs(s["hm_budget_error"]) for s in ss),
             "final_F_Hz_plane_rms": sf["F_Hz_plane_rms"],
             "final_F_Hz_div_err": sf["F_Hz_div_err"],
         }
 
-    # Wave 1 paired eta-sweep Brandenburg (2001) fits
+    # Explicit saturation-status classification across all 16 runs
+    plateaued = [fn for fn, p in per_run.items() if p["status"] == "plateaued_helical_rk3"]
+    growing = [fn for fn, p in per_run.items() if p["status"] == "growing_helical_rk3"]
+    nonhel = [fn for fn, p in per_run.items() if p["status"] == "decaying_nonhelical_control"]
+    fe_rep = [fn for fn, p in per_run.items() if p["status"] == "forward_euler_repeat"]
+    if (len(plateaued), len(growing), len(nonhel), len(fe_rep)) != (1, 12, 2, 1):
+        raise AssertionError(
+            f"unexpected run status counts: {(len(plateaued), len(growing), len(nonhel), len(fe_rep))}"
+        )
+    sat_status = {
+        "plateaued_count": len(plateaued),
+        "plateaued_runs": plateaued,
+        "growing_helical_rk3_count": len(growing),
+        "growing_T_over_tau_range": [
+            min(per_run[fn]["T_over_tau_eta"] for fn in growing),
+            max(per_run[fn]["T_over_tau_eta"] for fn in growing),
+        ],
+        "growing_last_quarter_Eb1_pct_range": [
+            min(per_run[fn]["last_quarter_Eb1_pct"] for fn in growing),
+            max(per_run[fn]["last_quarter_Eb1_pct"] for fn in growing),
+        ],
+        "decaying_nonhelical_count": len(nonhel),
+        "forward_euler_repeat_count": len(fe_rep),
+    }
+
+    # Wave 1 paired eta-sweep finite-window transient exponential fits
+    # (NOT steady-state saturation amplitudes; all 8 runs are still growing)
     eta_sweep = {}
     for eta, tag in [(0.020, "e020"), (0.015, "e015"), (0.012, "e012"), (0.010, "e010")]:
         a = wave_map[f"w1_{tag}_r0.json.gz"]["runs"][0]["samples"]
@@ -446,17 +497,30 @@ def verify_waves(wave_map):
         eb1s = [0.5 * (x["Eb_k1"] + y["Eb_k1"]) for x, y in zip(a, b)]
         fit = fit_brandenburg_sat(ts, eb1s, eta)
         sf_jb_hi = 0.5 * (a[-1]["JB_high"] + b[-1]["JB_high"])
+        sf_jb_k1 = 0.5 * (a[-1]["JB_k1"] + b[-1]["JB_k1"])
+        sf_jb_low = 0.5 * (a[-1]["JB_low"] + b[-1]["JB_low"])
+        sf_jb_tot = 0.5 * (a[-1]["JB_tot"] + b[-1]["JB_tot"])
         sf_hm1_ratio = 0.5 * (a[-1]["Hm_k1"] / (2.0 * a[-1]["Eb_k1"]) + b[-1]["Hm_k1"] / (2.0 * b[-1]["Eb_k1"]))
         eta_sweep[tag] = {
             "eta": eta, "tau_eta": 1.0 / (2.0 * eta), "T_over_tau_eta": ts[-1] * 2.0 * eta,
+            "last_quarter_Eb1_pct_reps": [
+                per_run[f"w1_{tag}_r0.json.gz"]["last_quarter_Eb1_pct"],
+                per_run[f"w1_{tag}_r1.json.gz"]["last_quarter_Eb1_pct"],
+            ],
             "final_Eb1": eb1s[-1], "final_Ek": 0.5 * (a[-1]["Ek"] + b[-1]["Ek"]),
             "final_Hm1_over_2Eb1": sf_hm1_ratio,
+            "final_JB_k1": sf_jb_k1,
+            "final_JB_mid": sf_jb_low - sf_jb_k1,
+            "final_JB_high": sf_jb_hi,
+            "final_JB_tot": sf_jb_tot,
             "final_0p5_JB_high": sf_jb_hi * 0.5,
+            "final_0p5_JB_gt1": 0.5 * (sf_jb_tot - sf_jb_k1),
             "min_kmax_over_k_eta": min(per_run[f"w1_{tag}_r0.json.gz"]["min_kmax_over_k_eta"],
                                        per_run[f"w1_{tag}_r1.json.gz"]["min_kmax_over_k_eta"]),
             "min_kmax_over_k_eta_b": min(per_run[f"w1_{tag}_r0.json.gz"]["min_kmax_over_k_eta_b"],
                                          per_run[f"w1_{tag}_r1.json.gz"]["min_kmax_over_k_eta_b"]),
             "brandenburg_fit": fit,
+            "is_steady_state": False,
         }
 
     # Long-time FE vs RK3 comparison (identical rep=0 trajectory)
@@ -469,13 +533,39 @@ def verify_waves(wave_map):
     nh_eb1 = 0.5 * (per_run["w2_e015_nh_r0.json.gz"]["final_Eb_k1"] + per_run["w2_e015_nh_r1.json.gz"]["final_Eb_k1"])
     nh_eb = 0.5 * (per_run["w2_e015_nh_r0.json.gz"]["final_Eb"] + per_run["w2_e015_nh_r1.json.gz"]["final_Eb"])
 
-    # Plateau w2_e020_long_r0 (t = 130..200, last 15 samples)
+    # w2_e020_long_r0: late window (t = 130..200, last 15 samples) and
+    # leveled-off plateau (t = 175..200, last 6 samples)
     el_ss = wave_map["w2_e020_long_r0.json.gz"]["runs"][0]["samples"]
     plat = el_ss[25:]
     plat_eb1 = sum(s["Eb_k1"] for s in plat) / len(plat)
     plat_ek = sum(s["Ek"] for s in plat) / len(plat)
     plat_jb_hi = sum(s["JB_high"] for s in plat) / len(plat)
     plat_jb_tot = sum(s["JB_tot"] for s in plat) / len(plat)
+
+    p150 = [s for s in el_ss if s["t"] >= 150.0 - 1e-9]
+    p175 = [s for s in el_ss if s["t"] >= 175.0 - 1e-9]
+    p175_eb1 = sum(s["Eb_k1"] for s in p175) / len(p175)
+    p175_ek = sum(s["Ek"] for s in p175) / len(p175)
+    p175_jb_k1 = sum(s["JB_k1"] for s in p175) / len(p175)
+    p175_jb_low = sum(s["JB_low"] for s in p175) / len(p175)
+    p175_jb_hi = sum(s["JB_high"] for s in p175) / len(p175)
+    p175_jb_tot = sum(s["JB_tot"] for s in p175) / len(p175)
+    fit_long_100 = fit_brandenburg_sat(
+        [s["t"] for s in el_ss[:20]], [s["Eb_k1"] for s in el_ss[:20]], 0.020, t0_lo=0, t0_hi=800
+    )
+    fit_long_200 = fit_brandenburg_sat(
+        [s["t"] for s in el_ss], [s["Eb_k1"] for s in el_ss], 0.020, t0_lo=0, t0_hi=800
+    )
+    e020_fit_bias = {
+        "w1_pair_A_fit_T100": eta_sweep["e020"]["brandenburg_fit"]["A_fit"],
+        "long_A_fit_T100": fit_long_100["A_fit"],
+        "long_A_fit_T200": fit_long_200["A_fit"],
+        "long_rmse_T200": fit_long_200["rmse"],
+        "plateau_t175_200_Eb1_mean": p175_eb1,
+        "w1_pair_bias_pct": 100.0 * (eta_sweep["e020"]["brandenburg_fit"]["A_fit"] / p175_eb1 - 1.0),
+        "long_T100_bias_pct": 100.0 * (fit_long_100["A_fit"] / p175_eb1 - 1.0),
+        "long_T200_bias_pct": 100.0 * (fit_long_200["A_fit"] / p175_eb1 - 1.0),
+    }
 
     # Grid convergence eta=0.010, n=48 vs n=64 at t=120 and t=150
     g48 = wave_map["w1_e010_r0.json.gz"]["runs"][0]["samples"]
@@ -492,16 +582,27 @@ def verify_waves(wave_map):
     s02_b = wave_map["w2_e015_s02_r1.json.gz"]["runs"][0]["samples"]
     s15_a = wave_map["w1_e015_r0.json.gz"]["runs"][0]["samples"]
     s15_b = wave_map["w1_e015_r1.json.gz"]["runs"][0]["samples"]
+    s02_jb_k1 = 0.5 * (s02_a[29]["JB_k1"] + s02_b[29]["JB_k1"])
+    s02_jb_low = 0.5 * (s02_a[29]["JB_low"] + s02_b[29]["JB_low"])
+    s02_jb_hi = 0.5 * (s02_a[29]["JB_high"] + s02_b[29]["JB_high"])
+    s02_jb_tot = 0.5 * (s02_a[29]["JB_tot"] + s02_b[29]["JB_tot"])
     small_seed = {
         "s02_t130_Eb1": 0.5 * (s02_a[25]["Eb_k1"] + s02_b[25]["Eb_k1"]),
         "s15_t120_Eb1": 0.5 * (s15_a[23]["Eb_k1"] + s15_b[23]["Eb_k1"]),
         "s02_t150_Eb1": 0.5 * (s02_a[29]["Eb_k1"] + s02_b[29]["Eb_k1"]),
-        "s02_t150_JB_hi": 0.5 * (s02_a[29]["JB_high"] + s02_b[29]["JB_high"]),
-        "s02_t150_JB_k1": 0.5 * (s02_a[29]["JB_k1"] + s02_b[29]["JB_k1"]),
+        "s02_last_quarter_Eb1_pct_reps": [
+            per_run["w2_e015_s02_r0.json.gz"]["last_quarter_Eb1_pct"],
+            per_run["w2_e015_s02_r1.json.gz"]["last_quarter_Eb1_pct"],
+        ],
+        "s02_t150_JB_hi": s02_jb_hi,
+        "s02_t150_JB_k1": s02_jb_k1,
+        "s02_t150_JB_mid": s02_jb_low - s02_jb_k1,
+        "s02_t150_JB_tot": s02_jb_tot,
     }
 
     return {
         "runs_checked": len(WAVE_FILES),
+        "saturation_status": sat_status,
         "max_herm_err": max_herm, "max_div_u_err": max_div_u, "max_div_b_err": max_div_b,
         "max_parseval_u_err": max_pu, "max_parseval_b_err": max_pb,
         "max_hm_nl_err": max_hmnl, "max_flux_div_err": max_fdiv,
@@ -522,10 +623,26 @@ def verify_waves(wave_map):
         "e020_plateau": {
             "n_samples": len(plat),
             "Eb1_mean": plat_eb1, "Ek_mean": plat_ek, "Eb1_over_Ek": plat_eb1 / plat_ek,
+            "Eb1_change_pct": 100.0 * (plat[-1]["Eb_k1"] / plat[0]["Eb_k1"] - 1.0),
+            "t150_200_Eb1_change_pct": 100.0 * (p150[-1]["Eb_k1"] / p150[0]["Eb_k1"] - 1.0),
             "JB_high_mean": plat_jb_hi, "JB_tot_mean": plat_jb_tot,
             "final_Eb1": el_ss[-1]["Eb_k1"],
             "final_Hm1_over_2Eb1": el_ss[-1]["Hm_k1"] / (2.0 * el_ss[-1]["Eb_k1"]),
+            "t175_200": {
+                "n_samples": len(p175),
+                "Eb1_mean": p175_eb1, "Ek_mean": p175_ek, "Eb1_over_Ek": p175_eb1 / p175_ek,
+                "Eb1_min": min(s["Eb_k1"] for s in p175),
+                "Eb1_max": max(s["Eb_k1"] for s in p175),
+                "Eb1_change_pct": 100.0 * (p175[-1]["Eb_k1"] / p175[0]["Eb_k1"] - 1.0),
+                "JB_k1_mean": p175_jb_k1,
+                "JB_mid_mean": p175_jb_low - p175_jb_k1,
+                "JB_high_mean": p175_jb_hi,
+                "JB_tot_mean": p175_jb_tot,
+                "half_JB_high_mean": 0.5 * p175_jb_hi,
+                "half_JB_gt1_mean": 0.5 * (p175_jb_tot - p175_jb_k1),
+            },
         },
+        "e020_fit_bias": e020_fit_bias,
         "grid_conv_e010": grid_conv,
         "small_seed_e015": small_seed,
         "eta_sweep": eta_sweep,
@@ -695,6 +812,12 @@ def main():
           f"max_parseval=({waves['max_parseval_u_err']:.2e},{waves['max_parseval_b_err']:.2e}) "
           f"max_hm_nl={waves['max_hm_nl_err']:.2e} max_fdiv={waves['max_flux_div_err']:.2e} "
           f"max_rk3_budg=({waves['max_rk3_ebudg']:.2e},{waves['max_rk3_hbudg']:.2e})")
+    st_s = waves["saturation_status"]
+    print(f"waves_saturation_status: plateaued={st_s['plateaued_count']}/16(w2_e020_long_r0) "
+          f"growing_helical_rk3={st_s['growing_helical_rk3_count']}/16"
+          f"(T/tau={st_s['growing_T_over_tau_range'][0]:.2f}..{st_s['growing_T_over_tau_range'][1]:.2f},"
+          f"dEb1_q=+{st_s['growing_last_quarter_Eb1_pct_range'][0]:.2f}%..+{st_s['growing_last_quarter_Eb1_pct_range'][1]:.2f}%) "
+          f"decaying_nonhelical={st_s['decaying_nonhelical_count']}/16 fe_repeat={st_s['forward_euler_repeat_count']}/16")
     lf = waves["long_fe_vs_rk3"]
     print(f"long_fe_vs_rk3: E_budg=({lf['fe_max_ebudg']:.3e}->{lf['rk3_max_ebudg']:.3e},{lf['ebudg_ratio']:.1f}x) "
           f"Hm_budg=({lf['fe_max_hmb']:.3e}->{lf['rk3_max_hmb']:.3e},{lf['hmb_ratio']:.1f}x)")
@@ -702,26 +825,42 @@ def main():
     print(f"nonhelical_ctrl: final_Eb={nh['final_Eb']:.3e} final_Eb1={nh['final_Eb_k1']:.3e} "
           f"helical/nonhelical={nh['helical_over_nonhelical_Eb_k1']:.3e}x")
     pl = waves["e020_plateau"]
-    print(f"e020_plateau: n={pl['n_samples']} Eb1={pl['Eb1_mean']:.5f} Ek={pl['Ek_mean']:.5f} "
-          f"Eb1/Ek={pl['Eb1_over_Ek']:.3f} JB_hi={pl['JB_high_mean']:.4f} JB_tot={pl['JB_tot_mean']:+.4f} "
-          f"final_Hm1/2Eb1={pl['final_Hm1_over_2Eb1']:+.3f}")
+    p175 = pl["t175_200"]
+    print(f"e020_late_t130_200: n={pl['n_samples']} Eb1={pl['Eb1_mean']:.5f} change={pl['Eb1_change_pct']:+.2f}% "
+          f"Ek={pl['Ek_mean']:.5f} Eb1/Ek={pl['Eb1_over_Ek']:.3f} JB_hi={pl['JB_high_mean']:.4f} "
+          f"JB_tot={pl['JB_tot_mean']:+.4f} final_Hm1/2Eb1={pl['final_Hm1_over_2Eb1']:+.3f}")
+    print(f"e020_plateau_t175_200: n={p175['n_samples']} Eb1={p175['Eb1_mean']:.5f} change={p175['Eb1_change_pct']:+.2f}% "
+          f"Ek={p175['Ek_mean']:.5f} Eb1/Ek={p175['Eb1_over_Ek']:.3f} JB_k1={p175['JB_k1_mean']:+.4f} "
+          f"JB_mid={p175['JB_mid_mean']:+.4f} JB_hi={p175['JB_high_mean']:+.4f} JB_tot={p175['JB_tot_mean']:+.4f} "
+          f"0.5*JB_hi={p175['half_JB_high_mean']:.4f} 0.5*JB_gt1={p175['half_JB_gt1_mean']:.4f}")
+    fb = waves["e020_fit_bias"]
+    print(f"e020_fit_vs_plateau: w1_A_fit_T100={fb['w1_pair_A_fit_T100']:.4f}({fb['w1_pair_bias_pct']:+.1f}%) "
+          f"long_A_fit_T100={fb['long_A_fit_T100']:.4f}({fb['long_T100_bias_pct']:+.1f}%) "
+          f"long_A_fit_T200={fb['long_A_fit_T200']:.4f}({fb['long_T200_bias_pct']:+.1f}%,rmse={fb['long_rmse_T200']:.5f}) "
+          f"plateau_t175_200={fb['plateau_t175_200_Eb1_mean']:.5f}")
     for tag in ("e020", "e015", "e012", "e010"):
         es = waves["eta_sweep"][tag]
         bf = es["brandenburg_fit"]
-        print(f"eta_sweep_{tag}: eta={es['eta']:.3f} T/tau={es['T_over_tau_eta']:.2f} "
+        rq = es["last_quarter_Eb1_pct_reps"]
+        print(f"eta_sweep_{tag}_transient: eta={es['eta']:.3f} T/tau={es['T_over_tau_eta']:.2f} "
+              f"dEb1_q=({rq[0]:+.2f}%,{rq[1]:+.2f}%) "
               f"min_kmax/(ku,kb)=({es['min_kmax_over_k_eta']:.2f},{es['min_kmax_over_k_eta_b']:.2f}) "
-              f"Eb1={es['final_Eb1']:.5f} A_fit={bf['A_fit']:.4f} 0.5*JB_hi={es['final_0p5_JB_high']:.4f} "
+              f"Eb1={es['final_Eb1']:.5f} transient_A_fit={bf['A_fit']:.4f} JB_tot={es['final_JB_tot']:+.4f} "
+              f"0.5*JB_hi={es['final_0p5_JB_high']:.4f} 0.5*JB_gt1={es['final_0p5_JB_gt1']:.4f} "
               f"rmse={bf['rmse']:.5f} Hm1/2Eb1={es['final_Hm1_over_2Eb1']:+.3f}")
     gc = waves["grid_conv_e010"]
     print(f"grid_conv_e010: t120={gc['t120_rel_pct']:+.2f}% t150={gc['t150_rel_pct']:+.2f}% "
           f"n64_min(kb,kt)=({gc['n64_min_kmax_over_k_eta_b']:.2f},{gc['n64_min_kmax_over_k_eta_t']:.2f})")
     ss = waves["small_seed_e015"]
+    sq = ss["s02_last_quarter_Eb1_pct_reps"]
     print(f"small_seed_e015: s02(t130)={ss['s02_t130_Eb1']:.5f} vs s15(t120)={ss['s15_t120_Eb1']:.5f} "
-          f"s02(t150)_JB_hi={ss['s02_t150_JB_hi']:.4f} JB_k1={ss['s02_t150_JB_k1']:+.4f}")
+          f"dEb1_q=({sq[0]:+.2f}%,{sq[1]:+.2f}%) s02(t150)_JB_k1={ss['s02_t150_JB_k1']:+.4f} "
+          f"JB_mid={ss['s02_t150_JB_mid']:+.4f} JB_hi={ss['s02_t150_JB_hi']:+.4f} JB_tot={ss['s02_t150_JB_tot']:+.4f}")
     n64 = waves["n64_e0075"]
-    print(f"n64_e0075: min(ku,kb,kt)=({n64['min_kmax_over_k_eta']:.2f},{n64['min_kmax_over_k_eta_b']:.2f},{n64['min_kmax_over_k_eta_t']:.2f}) "
-          f"final_Eb1={n64['final_Eb_k1']:.5f} final_Ek={n64['final_Ek']:.5f} final_JB_hi={n64['final_JB_high']:.4f} "
-          f"final_JB_k1={n64['final_JB_k1']:+.4f}")
+    print(f"n64_e0075: T/tau={n64['T_over_tau_eta']:.2f} dEb1_q={n64['last_quarter_Eb1_pct']:+.2f}% "
+          f"min(ku,kb,kt)=({n64['min_kmax_over_k_eta']:.2f},{n64['min_kmax_over_k_eta_b']:.2f},{n64['min_kmax_over_k_eta_t']:.2f}) "
+          f"final_Eb1={n64['final_Eb_k1']:.5f} final_Ek={n64['final_Ek']:.5f} "
+          f"final_JB_k1={n64['final_JB_k1']:+.4f} final_JB_hi={n64['final_JB_high']:+.4f} final_JB_tot={n64['final_JB_tot']:+.4f}")
     print(f"tamper_tests: {len(tampers)}/8 caught ({','.join(tampers)})")
     print("VERIFY_OK=1")
 
